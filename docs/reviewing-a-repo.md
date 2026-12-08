@@ -73,7 +73,8 @@ What it carries, in the project's own vocabulary:
   This is the repo-level result.
 - **verdicts** (embedded map, per `(node, level)`) — `proven` ·
   `gap-unasserted` (runs, unnoticed) · `gap-unexercised` (never runs) ·
-  `no-signal` (ran, but no covering test resolved — indeterminate, not a gap) ·
+  `no-signal` (ran, but no covering test resolved, or its covering tests already
+  fail before any mutation — indeterminate, not a gap) ·
   `n/a`. The full rubric is in [`coverage-levels.md`](coverage-levels.md).
 - **provenance** (receipt `instrumentation`) — language-correct and version-stamped
   (e.g. `["typescript", "tree-sitter@…", "tree-sitter-typescript@…",

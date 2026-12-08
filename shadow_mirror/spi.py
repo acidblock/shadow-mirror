@@ -202,8 +202,10 @@ class LanguageAdapter(Protocol):
     def run_selected(self, test_ids: Collection[TestId], cwd: str) -> int:
         """Exit code of just ``test_ids`` (0 = all passed; nonzero = a kill). The
         test-selection primitive the per-test attribution exists to enable. The ids
-        MUST be addressable unambiguously (anchored, not substring). Wraps
-        ``_run.run_selected_tests``."""
+        MUST be addressable unambiguously (anchored, not substring). Nonzero is a
+        kill only under a mutant: the engine first runs each distinct selection on
+        the unmutated source (``map._passing``), and a selection that is nonzero
+        there carries no signal. Wraps ``_run.run_selected_tests``."""
 
     def apply(self, module_path: str, mutated_source: str) -> AbstractContextManager[None]:
         """Context manager: overlay ``mutated_source`` on ``module_path`` for the
