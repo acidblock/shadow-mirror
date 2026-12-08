@@ -225,9 +225,33 @@ def run_coverage(module_path: str, tests_path: str, cwd: str) -> CovData:
 
 
 def _ctx_to_nodeid(ctx: str, tests_path: str) -> str | None:
-    """coverage dynamic_context (``module.func``) -> a runnable pytest nodeid."""
-    name = ctx.split("|", 1)[0].split(".")[-1].strip()
-    return f"{tests_path}::{name}" if name else None
+    """coverage dynamic_context -> a pytest nodeid that selects the test.
+
+    The context is the test function's module and qualified name:
+    ``pkg.test_mod.test_fn``, or ``pkg.test_mod.TestClass.test_fn`` for a test
+    held in a class. Such a test needs its class in the nodeid
+    (``file::TestClass::test_fn``). Without it pytest finds no such test and
+    exits 4, with the source mutated or not, and every mutant reads killed.
+
+    When no nodeid can be built from the context, the whole of ``tests_path`` is
+    selected: the function is defined in another module (an inherited test) or
+    inside a function, or ``tests_path`` is not one file. Selecting more tests
+    than cover a line is sound. Selecting a nodeid that does not exist is not.
+    """
+    parts = ctx.split("|", 1)[0].strip().split(".")
+    if not parts[-1]:
+        return None
+    tests = str(tests_path)
+    if not tests.endswith(".py"):
+        return tests
+    stem = Path(tests).stem
+    owners = [i for i, part in enumerate(parts[:-1]) if part == stem]
+    if not owners:
+        return tests
+    qualname = parts[owners[-1] + 1:]
+    if any(part.startswith("<") for part in qualname):
+        return tests
+    return "::".join([tests, *qualname])
 
 
 def run_coverage_with_contexts(
@@ -256,6 +280,13 @@ def run_coverage_with_contexts(
     line_tests: dict[int, frozenset[str]] = {}
     for line_str, contexts in entry.get("contexts", {}).items():
         ids = {nid for c in contexts if (nid := _ctx_to_nodeid(c, tests_path))}
+        if ids and any(not c.split("|", 1)[0].strip() for c in contexts):
+            # The line also ran outside every test function: in a fixture, in a
+            # setup, or at import. The tests that reach it that way are named by
+            # no context, so the named tests are not all of its tests. Select
+            # the whole path. (A line that ran ONLY outside test functions keeps
+            # no tests, as before: a ``def`` line at import is such a line.)
+            ids.add(str(tests_path))
         if ids:
             line_tests[int(line_str)] = frozenset(ids)
     cov = CovData(
@@ -275,8 +306,15 @@ def run_tests(tests_path: str, cwd: str) -> int:
     return result.returncode
 
 
+def _without_tests_of_selected_paths(nodeids: list[str]) -> list[str]:
+    """Drop a ``path::test`` when ``path`` itself is selected: the path runs it."""
+    whole = {n for n in nodeids if "::" not in n}
+    return [n for n in nodeids if "::" not in n or n.split("::", 1)[0] not in whole]
+
+
 def run_selected_tests(nodeids: list[str], cwd: str) -> int:
     """Run exactly ``nodeids``; return the pytest exit code."""
+    nodeids = _without_tests_of_selected_paths(nodeids)
     result = subprocess.run(
         [sys.executable, "-m", "pytest", *nodeids, "-q", "-p", "no:cacheprovider"],
         cwd=cwd, capture_output=True, text=True, env=_ENV,

@@ -27,7 +27,7 @@ infers the level set by counting cells):
 | `gap-unasserted` | the code runs, but nothing would notice if this level were broken |
 | `gap-unexercised` | the relevant code never runs under the suite (coverage.py already sees this) |
 | `n/a` | this level does not apply to this node (per-node, not a 0%) |
-| `no-signal` | the node ran but no covering test could be resolved (an error state, **not** a gap) |
+| `no-signal` | the node ran but no covering test could be resolved, or its covering tests do not pass on the unmutated source (an error state, **not** a gap) |
 
 ## The five levels
 
@@ -42,6 +42,28 @@ infers the level set by counting cells):
 "Executed?" comes from `coverage.py`. "A test dies?" comes from rerunning **only
 the tests that cover the node** (coverage dynamic contexts → pytest nodeids), so
 the cost is per-node, not whole-suite.
+
+A kill is read from the exit code of that selection, so the selection is held to
+three rules. Each one closes a way for a mutant to read "killed" by a test that
+never ran against it:
+
+- **A nodeid names a test pytest can run.** A test held in a class carries its
+  class (`file::TestClass::test_fn`); without it pytest finds no such test and
+  exits 4, mutated or not. When no nodeid can be built from the context (a test
+  inherited from another module, a function defined inside a function), the
+  whole test file is selected instead. Selecting more tests than cover a line is
+  sound; selecting a name that does not exist is not.
+- **A line that also ran outside a test function selects the whole test file.**
+  coverage.py credits a line to the test function whose frame is running. A
+  fixture or a `setup_method` runs before that frame exists, so the tests that
+  reach a line that way are named by no context.
+- **A selection must pass before a mutant can be killed by it.** Each distinct
+  selection runs once on the unmutated source. If it does not exit 0 (a test
+  that is already red, or a nodeid pytest cannot address), every mutant would
+  read killed, so the node reads `no-signal` and a warning names the selection.
+
+The cost follows the selection: a node that a fixture reaches reruns the whole
+test file per mutant, not one test.
 
 ### Reference operator set `S` (behavioral)
 
@@ -66,6 +88,7 @@ verdicts, where each site is gated on *its own* line:
 |----------|--------------|
 | never executed | `gap-unexercised` |
 | executed, no covering test resolved | `no-signal` |
+| executed, but the node's covering tests fail on the unmutated source | `no-signal` |
 | executed + covered, its mutant survives | `gap-unasserted` |
 | executed + covered, its mutant dies | `proven` |
 
@@ -214,6 +237,17 @@ is a true gap, not a possible one.
 - **Node granularity.** Nodes are functions; nested branches/comprehensions are
   not yet separate nodes (cyclomatic complexity is recorded per function as a
   weight). Async and finer sub-nodes are deferred.
+- **Covering-test nodeids are built, not collected.** A nodeid is rebuilt from
+  the coverage context's qualified name; pytest is not asked what it collects.
+  Three shapes therefore read `no-signal` where a real verdict exists, all in
+  the cautious direction (never a false `proven`):
+  a test **inherited from a base class in the same file** (the context names the
+  base class, which pytest does not collect); a **helper or fixture whose name
+  starts with `test`** (it opens a context of its own, and is not a test); and a
+  line that **only** a fixture or setup runs (no context names a test for it, and
+  by its contexts it cannot be told from a `def` line that ran at import). The
+  unmutated-baseline check is what turns the first two into `no-signal` with a
+  warning instead of a false `proven`.
 
 ## The map artifact
 

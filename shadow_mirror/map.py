@@ -152,22 +152,56 @@ class CoverageMap:
 
 
 def _timing_test_funcs(tests_path: str) -> set[str]:
-    """Names of test functions that assert a time/resource bound."""
+    """Test functions that assert a time/resource bound, each named as the tail
+    of its pytest nodeid: ``test_fn``, or ``TestClass::test_fn`` in a class.
+    The same space as ``_run._ctx_to_nodeid``, so the two sets intersect."""
     timing = {"perf_counter", "monotonic", "process_time"}
     found: set[str] = set()
     tree = ast.parse(Path(tests_path).read_text(encoding="utf-8"))
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+    def tail(fn: ast.AST) -> str:
+        owners, node = [], parents.get(fn)
+        while node is not None:
+            if isinstance(node, ast.ClassDef):
+                owners.append(node.name)
+            node = parents.get(node)
+        return "::".join([*reversed(owners), fn.name])
+
     for fn in ast.walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         if "benchmark" in {a.arg for a in fn.args.args}:
-            found.add(fn.name)
+            found.add(tail(fn))
             continue
         for node in ast.walk(fn):
             name = getattr(node, "id", None) or getattr(node, "attr", None)
             if name in timing:
-                found.add(fn.name)
+                found.add(tail(fn))
                 break
     return found
+
+
+def _passing(covering: set[str], cwd: str, adapter, seen: dict[frozenset[str], bool]) -> set[str]:
+    """``covering`` when it passes on the UNMUTATED source; otherwise no tests.
+
+    A mutant is killed when its covering tests fail *because of the mutation*. A
+    selection that fails before any mutation fails under every mutant too, and
+    every mutant would read killed: a test that is already red, or a nodeid the
+    runner cannot address (pytest exit 4). Such a selection carries no signal.
+    It is dropped here, so the node reads ``no-signal`` and never ``proven``.
+    ``seen`` holds one answer per selection for the length of one map.
+    """
+    if not covering:
+        return covering
+    key = frozenset(covering)
+    if key not in seen:
+        code = adapter.run_selected(key, cwd)
+        seen[key] = code == 0
+        if code != 0:
+            log.warning("sm map: %d covering test(s) exit %d on the unmutated source; "
+                        "no signal from: %s", len(key), code, ", ".join(sorted(key)[:3]))
+    return covering if seen[key] else set()
 
 
 def _kill_count(module_path, mutants, covering, cwd, adapter) -> int:
@@ -265,6 +299,7 @@ def build_full_map(module_path: str, tests_path: str, cwd: str = ".", adapter=No
              module_rel, len(functions), cov.covered, cov.num_statements)
 
     nodes: list[MapNode] = []
+    passes: dict[frozenset[str], bool] = {}
     for fn in functions:
         log.debug("  %s (cx %d)", fn.qualname, fn.complexity)
         node_lines = range(fn.lineno, fn.end_lineno + 1)
@@ -272,6 +307,7 @@ def build_full_map(module_path: str, tests_path: str, cwd: str = ".", adapter=No
         covering: set[str] = set()
         for ln in node_lines:
             covering |= line_tests.get(ln, frozenset())
+        covering = _passing(covering, cwd, adapter, passes)
 
         func_v = _level_verdict(module_rel, adapter.mutants("functional", source, fn),
                                 cov.executed_lines, covering, cwd, adapter)

@@ -133,7 +133,8 @@ sm map tests/fixtures/observable_demo/service.py \
 
 `✓` proven · `▲` gap-unasserted (runs, unnoticed) · `·` gap-unexercised (never
 runs) · `–` n/a (level doesn't apply) · `?` no-signal (ran, but no covering test
-resolved — indeterminate, not a gap). `--json` emits the canonical map;
+resolved, or its covering tests already fail before any mutation — indeterminate,
+not a gap). `--json` emits the canonical map;
 `--receipt` persists it as a content-addressable `ReceiptV1` (SM-5); `--bundle`
 writes a self-verifying `EvidenceBundle` (the receipt with the canonical map
 embedded — re-verifiable standalone, see

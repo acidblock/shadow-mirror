@@ -676,7 +676,10 @@ example + release gates.
       `module.func`, not the file, so a dir yields malformed `tests/::test_x`
       ids and per-mutant selection silently breaks (every map reads all-gaps).
       Needs a real `module→file` resolver across `_ctx_to_nodeid`,
-      `run_coverage_with_contexts`, and `_timing_test_funcs`. Surfaced
+      `run_coverage_with_contexts`, and `_timing_test_funcs`. (Since the
+      class-held-tests fix below, `_ctx_to_nodeid` no longer builds a malformed
+      id for a dir: it selects the whole path, which is sound but reruns every
+      test per mutant. The `IsADirectoryError` still stops a dir first.) Surfaced
       2026-06-07 trying to compute an honest full-suite semantic self-map
       (line+branch self-coverage was 89%; suite 200/200). Any mutation sweep
       should run in a throwaway `git worktree`/clone — `sm map` rewrites
@@ -703,6 +706,38 @@ example + release gates.
       gate set expands). The `verify.py` repro flips `gap-unexercised → proven`;
       true-negative + compound-body cases pinned (`tests/test_spi_python_adapter.py`),
       full suite 205 green.
+- [x] **False `proven` for tests held in a class — FIXED.** `_ctx_to_nodeid`
+      (`_run.py`) kept only the last part of the coverage context, so a test
+      held in a class was named `file::test_fn` instead of
+      `file::TestClass::test_fn`. pytest finds no such test and exits 4, mutated
+      or not, and the map read any nonzero exit under a mutant as a kill — so
+      every function such a test ran read `proven`, whatever the test asserted.
+      One bad name refuses the whole selection, so a file mixing both kinds of
+      test was affected too. **Over-reported**, the confident direction; the
+      functional, behavioral, observable and resilient levels all read the exit
+      code the same way. Surfaced 2026-12-07 via reciprocal feedback
+      (`incoming/2026-12-07-sm-feedback-class-held-tests.md`).
+      **Resolution**, three rules on the selection (`docs/coverage-levels.md`):
+      the nodeid carries its class, and falls back to the whole test file when no
+      nodeid can be built; a line that also ran outside a test function (a
+      fixture, a `setup_method`) selects the whole test file, which also closes a
+      false `gap-unasserted` for tests that reach a line only through a fixture;
+      and `map._passing` runs each distinct selection once on the unmutated
+      source, so a selection that is already nonzero reads `no-signal` with a
+      warning, never `proven`. Controls first: the same module with module-level
+      tests reads `gap-unasserted` when they assert nothing and `proven` when
+      they do (`tests/test_class_held_tests.py`). Cost: a map reruns real tests
+      where it ran none before, and the whole file where a fixture reaches the
+      node.
+- [ ] **Collect covering-test nodeids instead of building them.** Ask pytest
+      what it collects and match each coverage context against that list. Today's
+      built names leave three shapes at `no-signal` where a real verdict exists
+      (cautious, never a false `proven`): a test inherited from a base class in
+      the same file, a helper or fixture whose name starts with `test`, and a
+      line that only a fixture or setup runs (see "Honest scoping" in
+      `docs/coverage-levels.md`). The last one can also be solved in `map.py`,
+      which knows where a function's body starts. Collection would cover
+      parametrized ids and unusual layouts too.
 - [ ] **Evidence base** — measure the functional/behavioral divergence *rate* on
       ≥1 non-trivial real module (P3 only demonstrated it is *representable* on a
       hand-built fixture, not a rate). Confirms the four-level split earns its

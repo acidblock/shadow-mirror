@@ -275,7 +275,7 @@ Verdict vocabulary (one cell = one node × one level):
 | `proven` | a covering test *notices when the cell is broken* (every mutant killed / the bound asserted) |
 | `gap-unasserted` | the code runs under the suite, but no test fails when it's mutated |
 | `gap-unexercised` | the relevant line(s) never run under the suite |
-| `no-signal` | the code ran but no covering test could be resolved (or a run branch yields no mutants) — an indeterminate state, **not** a gap |
+| `no-signal` | the code ran but no covering test could be resolved (or its covering tests already fail on the unmutated source, or a run branch yields no mutants) — an indeterminate state, **not** a gap |
 | `n/a` | the level doesn't apply to this node (no mutation sites / no timing applicability) |
 
 A level is `proven` only by mutation-and-rerun (or, for `performant`, by a
